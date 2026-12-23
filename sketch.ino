@@ -8,10 +8,21 @@
 #define F_CPU 16000000UL
 
 #include <avr/io.h>
+#include <avr/interrupt.h>
+#include <avr/sleep.h>
+#include <avr/wdt.h>
 #include <stdint.h>
 
 #define PRESSURE_MAX_KPA    450UL
 #define ADC_MAX_COUNTS      1023UL
+
+static volatile uint8_t wdt_wake_flag = 0U;
+
+ISR(WDT_vect) {
+    /* Re-enable WDIE in Interrupt Mode (WDE=0) for continuous 1 s wakeups */
+    WDTCSR |= (1 << WDIE);
+    wdt_wake_flag = 1U;
+}
 
 /*
  * Configure GPIO directions/pull-ups and disable unused analog blocks to
@@ -39,6 +50,37 @@ static void gpio_and_power_init(void) {
     /* Gate all peripheral clocks in PRR until explicitly needed */
     PRR = (1 << PRTWI) | (1 << PRTIM2) | (1 << PRTIM0) |
           (1 << PRTIM1) | (1 << PRSPI) | (1 << PRUSART0) | (1 << PRADC);
+}
+
+/*
+ * Configure Watchdog Timer in Interrupt Mode (WDIE=1, WDE=0) with ~1.0 s
+ * timeout (WDP[3:0] = 0b0110 -> 128K WDT oscillator cycles).
+ */
+static void wdt_init_1s(void) {
+    cli();
+    wdt_reset();
+    MCUSR &= (uint8_t)~(1 << WDRF);
+    /* Timed sequence required to clear WDE and update prescaler */
+    WDTCSR |= (1 << WDCE) | (1 << WDE);
+    WDTCSR = (1 << WDIE) | (1 << WDP2) | (1 << WDP1);
+    sei();
+}
+
+/*
+ * Enter Power-Down sleep with Brown-Out Detector disabled during sleep.
+ * Race-free check ensures a pending WDT interrupt cannot cause a missed wake.
+ */
+static void enter_power_down(void) {
+    set_sleep_mode(SLEEP_MODE_PWR_DOWN);
+    cli();
+    if (!wdt_wake_flag) {
+        sleep_enable();
+        sleep_bod_disable();
+        sei();
+        sleep_cpu();
+        sleep_disable();
+    }
+    sei();
 }
 
 /*
@@ -82,12 +124,22 @@ static uint16_t adc_to_kpa(uint16_t raw) {
 }
 
 int main(void) {
+    MCUSR &= (uint8_t)~(1 << WDRF);
+    wdt_disable();
+
     gpio_and_power_init();
+    wdt_init_1s();
+
+    wdt_wake_flag = 1U; /* Take baseline sample immediately at boot */
 
     while (1) {
-        uint16_t raw = adc_read_a0();
-        volatile uint16_t pressure_kpa = adc_to_kpa(raw);
-        (void)pressure_kpa;
+        if (wdt_wake_flag) {
+            wdt_wake_flag = 0U;
+            uint16_t raw = adc_read_a0();
+            volatile uint16_t pressure_kpa = adc_to_kpa(raw);
+            (void)pressure_kpa;
+        }
+        enter_power_down();
     }
 
     return 0;
