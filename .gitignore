@@ -1,0 +1,7 @@
+*.hex
+*.elf
+*.o
+*.d
+.pio/
+build/
+.DS_Store
