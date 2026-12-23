@@ -2,6 +2,7 @@
 *.elf
 *.o
 *.d
+*.zip
 .pio/
 build/
 .DS_Store
