@@ -7,9 +7,9 @@
     {
       "type": "wokwi-potentiometer",
       "id": "pot1",
-      "top": -130,
+      "top": 250,
       "left": 140,
-      "attrs": {}
+      "attrs": { "value": "568" }
     }
   ],
   "connections": [
