@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="520" viewBox="0 0 920 520">
+  <rect width="920" height="520" fill="#f8fafc" rx="10"/>
+  <text x="460" y="30" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="bold" fill="#0f172a" text-anchor="middle">3 V Coin-Cell Hardware Schematic (Standalone Bare ATmega328P @ 8 MHz RC)</text>
+  <text x="460" y="50" font-family="DejaVu Sans, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="middle">Designed for ~6.2 µA Average Current (Headless Telemetry) · Zero Uno Board LDO/USB Bridge Losses</text>
+
+  <!-- Power Rail 3V & GND -->
+  <line x1="35" y1="80" x2="885" y2="80" stroke="#dc2626" stroke-width="2.5"/>
+  <text x="40" y="72" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="bold" fill="#dc2626">+3.0V RAIL (VCC / AVCC)</text>
+  <line x1="35" y1="465" x2="885" y2="465" stroke="#1e293b" stroke-width="2.5"/>
+  <text x="40" y="483" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="bold" fill="#1e293b">GND RAIL (0V)</text>
+
+  <!-- CR2032 Battery Block -->
+  <rect x="35" y="120" width="122" height="142" rx="8" fill="#ffffff" stroke="#dc2626" stroke-width="2"/>
+  <text x="96" y="143" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="bold" fill="#b91c1c" text-anchor="middle">CR2032 Cell</text>
+  <text x="96" y="160" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.5" fill="#475569" text-anchor="middle">3.0 V · 220 mAh</text>
+  <line x1="74" y1="184" x2="118" y2="184" stroke="#1e293b" stroke-width="3"/>
+  <line x1="84" y1="196" x2="108" y2="196" stroke="#1e293b" stroke-width="2"/>
+  <line x1="74" y1="208" x2="118" y2="208" stroke="#1e293b" stroke-width="3"/>
+  <line x1="84" y1="220" x2="108" y2="220" stroke="#1e293b" stroke-width="2"/>
+  <text x="96" y="248" font-family="DejaVu Sans Mono, monospace" font-size="9.5" fill="#dc2626" text-anchor="middle">BT1 (+3V / GND)</text>
+  <line x1="96" y1="120" x2="96" y2="80" stroke="#dc2626" stroke-width="2"/>
+  <line x1="96" y1="262" x2="96" y2="465" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Bulk Cap 100uF + 100nF (well separated!) -->
+  <line x1="198" y1="80" x2="198" y2="168" stroke="#dc2626" stroke-width="2"/>
+  <line x1="184" y1="168" x2="212" y2="168" stroke="#1e293b" stroke-width="3"/>
+  <line x1="184" y1="178" x2="212" y2="178" stroke="#1e293b" stroke-width="3"/>
+  <line x1="198" y1="178" x2="198" y2="465" stroke="#1e293b" stroke-width="2"/>
+  <text x="198" y="200" font-family="DejaVu Sans Mono, monospace" font-size="10" font-weight="bold" fill="#0f172a" text-anchor="middle">C1: 100 µF</text>
+  <text x="198" y="214" font-family="DejaVu Sans, Arial, sans-serif" font-size="9.5" fill="#475569" text-anchor="middle">Low-ESR Bulk</text>
+
+  <line x1="278" y1="80" x2="278" y2="168" stroke="#dc2626" stroke-width="2"/>
+  <line x1="266" y1="168" x2="290" y2="168" stroke="#1e293b" stroke-width="2.5"/>
+  <line x1="266" y1="176" x2="290" y2="176" stroke="#1e293b" stroke-width="2.5"/>
+  <line x1="278" y1="176" x2="278" y2="465" stroke="#1e293b" stroke-width="2"/>
+  <text x="278" y="200" font-family="DejaVu Sans Mono, monospace" font-size="10" font-weight="bold" fill="#0f172a" text-anchor="middle">C2,C3: 100nF</text>
+  <text x="278" y="214" font-family="DejaVu Sans, Arial, sans-serif" font-size="9.5" fill="#475569" text-anchor="middle">VCC / AVCC</text>
+
+  <!-- GPIO Switched Pressure Sensor Divider -->
+  <rect x="35" y="295" width="248" height="138" rx="8" fill="#ffffff" stroke="#16a34a" stroke-width="2"/>
+  <text x="159" y="317" font-family="DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="bold" fill="#15803d" text-anchor="middle">Switched Sensor Divider (0 µA Sleep)</text>
+  <text x="159" y="335" font-family="DejaVu Sans, Arial, sans-serif" font-size="10" fill="#334155" text-anchor="middle">PD5 powers sensor ONLY for 0.35 ms ADC</text>
+  <text x="159" y="356" font-family="DejaVu Sans Mono, monospace" font-size="10" fill="#15803d" text-anchor="middle">PD5 (GPIO) ─[ 10 kΩ Pot ]─ GND</text>
+  <text x="159" y="376" font-family="DejaVu Sans Mono, monospace" font-size="10" fill="#0f172a" text-anchor="middle">Wiper ─&gt; PC0 (ADC0) + 10nF</text>
+  <text x="159" y="408" font-family="DejaVu Sans, Arial, sans-serif" font-size="10" fill="#475569" text-anchor="middle">Saves 300 µA steady divider drain!</text>
+
+  <!-- Wire PD5 and ADC0 -->
+  <polyline points="283,352 330,352" fill="none" stroke="#16a34a" stroke-width="2"/>
+  <polyline points="283,376 330,376" fill="none" stroke="#15803d" stroke-width="2"/>
+
+  <!-- Bare ATmega328P MCU (Wide enough so left/right pin labels never touch!) -->
+  <rect x="330" y="135" width="300" height="300" rx="10" fill="#eff6ff" stroke="#1d4ed8" stroke-width="2.5"/>
+  <rect x="330" y="135" width="300" height="42" rx="10" fill="#1d4ed8"/>
+  <rect x="330" y="160" width="300" height="17" fill="#1d4ed8"/>
+  <text x="480" y="161" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="#ffffff" text-anchor="middle">ATmega328P-AU (Bare MCU)</text>
+  <text x="480" y="196" font-family="DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1e40af" text-anchor="middle">8 MHz Internal RC · No 16 MHz XTAL</text>
+  <text x="480" y="212" font-family="DejaVu Sans, Arial, sans-serif" font-size="10" fill="#475569" text-anchor="middle">(1.8V–5.5V Safe · BOD Disabled in Sleep)</text>
+
+  <!-- Power & Reset connections to MCU -->
+  <line x1="415" y1="80" x2="415" y2="135" stroke="#dc2626" stroke-width="2"/>
+  <text x="422" y="128" font-family="DejaVu Sans Mono, monospace" font-size="10" fill="#dc2626">VCC, AVCC</text>
+  <line x1="480" y1="435" x2="480" y2="465" stroke="#1e293b" stroke-width="2"/>
+  <text x="486" y="453" font-family="DejaVu Sans Mono, monospace" font-size="10" fill="#1e293b">GND</text>
+
+  <!-- RESET Pull-up 10k + ISP Header -->
+  <rect x="520" y="94" width="44" height="14" rx="2" fill="#fde68a" stroke="#b45309" stroke-width="1.2"/>
+  <text x="542" y="105" font-family="DejaVu Sans Mono, monospace" font-size="9" fill="#78350f" text-anchor="middle">10 kΩ</text>
+  <line x1="542" y1="80" x2="542" y2="94" stroke="#dc2626" stroke-width="1.5"/>
+  <line x1="542" y1="108" x2="542" y2="135" stroke="#1e293b" stroke-width="1.5"/>
+  <text x="548" y="128" font-family="DejaVu Sans Mono, monospace" font-size="9.5" fill="#0f172a">RESET</text>
+
+  <!-- MCU Left Pin Labels -->
+  <g font-family="DejaVu Sans Mono, monospace" font-size="10" fill="#0f172a">
+    <text x="342" y="250">PC6 (RESET) + ISP</text>
+    <text x="342" y="278">AREF ─ 100nF ─ GND</text>
+    <text x="342" y="356">PD5 (Sensor En)</text>
+    <text x="342" y="380">PC0 / ADC0 (In)</text>
+  </g>
+  <!-- MCU Right Pin Labels -->
+  <g font-family="DejaVu Sans Mono, monospace" font-size="10" fill="#0f172a" text-anchor="end">
+    <text x="618" y="245">PC4/PC5 (SDA/SCL)</text>
+    <text x="618" y="308">PD4 (Alarm LED)</text>
+    <text x="618" y="366">PD3 / OC2B (Buz)</text>
+    <text x="618" y="422">PD1 (UART TX)</text>
+  </g>
+
+  <!-- Right Side Peripherals -->
+  <rect x="675" y="130" width="210" height="125" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+  <text x="780" y="152" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="bold" fill="#1d4ed8" text-anchor="middle">I2C Bus + Pull-Ups (Optional UI)</text>
+  <text x="780" y="172" font-family="DejaVu Sans Mono, monospace" font-size="10" fill="#0f172a" text-anchor="middle">R_p1, R_p2 = 4.7 kΩ to +3.0V</text>
+  <text x="780" y="194" font-family="DejaVu Sans, Arial, sans-serif" font-size="10" fill="#475569" text-anchor="middle">3.0V OLED / LCD (MOSFET gated)</text>
+  <text x="780" y="212" font-family="DejaVu Sans, Arial, sans-serif" font-size="10" fill="#475569" text-anchor="middle">I_OL = 3V / 4.7k = 0.64 mA</text>
+  <text x="780" y="236" font-family="DejaVu Sans, Arial, sans-serif" font-size="9.5" fill="#64748b" text-anchor="middle">Omitted in headless field node</text>
+  <line x1="630" y1="242" x2="675" y2="242" stroke="#2563eb" stroke-width="2"/>
+
+  <rect x="675" y="272" width="210" height="62" rx="8" fill="#ffffff" stroke="#dc2626" stroke-width="2"/>
+  <text x="780" y="294" font-family="DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="bold" fill="#b91c1c" text-anchor="middle">Alarm LED (D1 + 470 Ω)</text>
+  <text x="780" y="314" font-family="DejaVu Sans Mono, monospace" font-size="9.5" fill="#334155" text-anchor="middle">~2.1 mA @ 3V (Vf=2.0V) -&gt; GND</text>
+  <line x1="630" y1="305" x2="675" y2="305" stroke="#dc2626" stroke-width="2"/>
+
+  <rect x="675" y="346" width="210" height="44" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="2"/>
+  <text x="780" y="366" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="bold" fill="#6d28d9" text-anchor="middle">3V Piezo Buzzer (2 kHz)</text>
+  <text x="780" y="382" font-family="DejaVu Sans Mono, monospace" font-size="9.5" fill="#475569" text-anchor="middle">PD3 (OC2B) -&gt; Piezo -&gt; GND</text>
+  <line x1="630" y1="364" x2="675" y2="364" stroke="#7c3aed" stroke-width="2"/>
+
+  <rect x="675" y="400" width="210" height="48" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="2"/>
+  <text x="780" y="420" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-weight="bold" fill="#0f766e" text-anchor="middle">J2: UART / Radio Header</text>
+  <text x="780" y="436" font-family="DejaVu Sans Mono, monospace" font-size="9.5" fill="#334155" text-anchor="middle">TX (PD1), GND · 9600 8N1</text>
+  <line x1="630" y1="420" x2="675" y2="420" stroke="#0d9488" stroke-width="2"/>
+</svg>

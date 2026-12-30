@@ -1,124 +1,124 @@
 # Battery-Powered Pressure Monitor Node (ATmega328P)
 
-Bare-metal register-level firmware for an ATmega328P (Arduino Uno / Wokwi simulator) battery-powered pressure monitor node. Zero Arduino core functions (`analogRead`, `delay`, `Serial`, `millis`, etc.) are used—all peripherals are driven directly through `avr-libc` registers.
-
-## Features Implemented
-
-- **Direct Register Control (`sketch.ino`)**:
-  - **ADC (`ADMUX`, `ADCSRA`, `DIDR0`, `PRR`)**: Samples potentiometer on `A0` (`PC0` / `ADC0`) using `AVcc` reference and prescaler `128` (`125 kHz` ADC clock at `16 MHz`), scaled linearly to `0–450 kPa`. Performs a dummy S&H settle conversion after power-up and disables `ADEN` + gates `PRADC` before sleeping.
-  - **1 Hz Wakeup & Power-Down Sleep (`WDTCSR`, `SMCR`, `MCUCR`, `ACSR`, `PRR`)**: Watchdog Timer configured in Interrupt Mode (`WDIE=1`, `WDE=0`, `1.0 s` timeout). MCU remains in `SLEEP_MODE_PWR_DOWN` with Brown-Out Detector disabled (`BODS`/`BODSE` via `sleep_bod_disable()`) between 1-second samples.
-  - **UART Telemetry (`UBRR0H/L`, `UCSR0A/B/C`, `UDR0`)**: Transmits an 8-byte binary frame at `9600 baud, 8N1` every `30 seconds` (or immediately on alarm). Polls `TXC0` (Transmit Complete) before disabling `TXEN0` and entering Power-Down sleep.
-- **Alarm & Hysteresis Logic**:
-  - **Low-pressure alarm**: Raised when `pressure < 180 kPa`; cleared only when `pressure > 190 kPa` (10 kPa hysteresis band prevents chattering).
-  - **Rapid-drop alarm**: Raised when pressure drops by `> 20 kPa` between two consecutive 1-second samples (`prev_pressure - pressure > 20`).
-  - **Immediate transmission**: Fires immediately on low-pressure alarm assertion (`0 -> 1` transition) or any rapid-drop event; persistent low-pressure state continues to be reported in `STATUS_FLAGS` on every 30-second periodic packet until cleared above `190 kPa` (avoiding continuous 1 Hz UART battery drain).
+Bare-metal register-level firmware for an **ATmega328P (Arduino Uno / Wokwi simulator)** battery-powered pressure monitor node. Zero Arduino core functions (`analogRead`, `delay`, `Serial`, `Wire`, `LiquidCrystal`, `tone`, `digitalWrite`, `millis`, etc.) are used — every peripheral is controlled directly via `avr-libc` hardware registers.
 
 ---
 
-## How to Run
+## 1. Features & Hardware Components
 
-### Option 1: Wokwi Simulator (Recommended)
-1. Open [Wokwi Arduino Uno](https://wokwi.com/projects/new/arduino-uno) (or import `wokwi-pressure-monitor.zip`).
-2. Replace `sketch.ino` and `diagram.json` with the files in this repository.
-3. Click **Start the simulation** (`F5`).
-4. Turn the potentiometer (`pot1`) wired to `A0`:
-   - Initial value (`568`) ≈ `250 kPa` (normal). Wait 30 s to observe periodic packet on UART.
-   - Turn below `409` (`< 180 kPa`) or turn sharply down (`> 20 kPa/s` drop) to observe immediate alarm packets.
-   - Turn back into `180–190 kPa` (`409–432`) and verify `FLAG_LOW_PRESSURE` remains latched until exceeding `190 kPa` (`> 432`).
+- **Pressure Sensor Input (`A0` / `PC0` / `ADC0`)**: Potentiometer mapped linearly from `0` to `450 kPa` using direct ADC registers (`ADMUX`, `ADCSRA`, `DIDR0`, `PRR`).
+- **1 Hz Wakeup & Power-Down Sleep**: Watchdog Timer (`WDTCSR` in Interrupt Mode: `WDIE=1`, `WDE=0`, `~1.0 s`) wakes the MCU from `SLEEP_MODE_PWR_DOWN` with Brown-Out Detector disabled during sleep (`sleep_bod_disable()`).
+- **Local I2C Display (`A4` `SDA`, `A5` `SCL`)**: `16×2` I2C LCD (`PCF8574 @ 0x27`) driven through bare-metal ATmega328P TWI registers (`TWBR`, `TWSR`, `TWDR`, `TWCR`) showing live pressure (`kPa`), alarm reason, countdown to next periodic TX, and packet sequence number.
+- **Low-Pressure Indicator LED (`D4` / `PD4` + `220 Ω`)**: Red indicator LED lights up whenever a low-pressure or rapid-drop alarm is active and stays latched until pressure rises above `190 kPa`.
+- **Audible Piezo Buzzer (`D3` / `PD3` / `OC2B`)**: Driven by hardware **Timer2 CTC mode** (`~1984 Hz` square wave) to emit a `350 ms` alarm tone on every 1 s wakeup while an alarm is active, then gates Timer2 off before returning to `PWR_DOWN`.
+- **UART Binary Telemetry (`D1` / `PD1`, `9600 baud, 8N1`)**: Sends an 8-byte binary packet every `30 seconds`, or **immediately** when:
+  - Pressure drops **below `180 kPa`** (low-pressure alarm raised; cleared only **above `190 kPa`**), or
+  - Pressure falls by **more than `20 kPa`** between two consecutive 1-second samples.
+- **PC Receiver Script (`receiver.py`)**: Decodes the 8-byte binary packets, checks `CRC-8/SMBus`, rejects corrupted frames, and counts missed packets via the 16-bit sequence counter.
 
-### Option 2: Real Hardware (`avr-gcc` + `avrdude`)
+---
+
+## 2. How to Run
+
+### Option A: Wokwi Simulator
+1. Open [Wokwi Arduino Uno](https://wokwi.com/projects/new/arduino-uno) (or import `wokwi-pressure-monitor/`).
+2. Load `sketch.ino` and `diagram.json`.
+3. Click **Start the simulation**.
+4. Adjust the potentiometer (`pot1` on `A0`):
+   - Default `568` (`250 kPa`): LCD shows `P:250 kPa NORMAL`, LED off, buzzer silent, packet sent every `30 s`.
+   - Turn below `409` (`< 180 kPa`, e.g., `360` = `158 kPa`): Immediate UART alarm packet, LCD shows `P:158 kPa !ALARM` / `LOW<180`, Red LED turns ON, and Buzzer sounds (`♪`).
+   - Turn into `180–190 kPa` (`409–432`, e.g., `421` = `185 kPa`): LCD shows `HLD<=190`; Red LED and Buzzer stay latched until pressure exceeds `190 kPa`.
+   - Turn sharply down by `> 20 kPa` in 1 s (e.g., `330 kPa -> 229 kPa`): Immediate `RAPID_DROP` UART packet (`flags = 0x06`), `!DROP!` display, LED + buzzer alert.
+
+### Option B: Receiver Script Self-Test
+```bash
+python3 receiver.py --demo
+```
+
+### Option C: Real Hardware (`avr-gcc` + `avrdude`)
 ```bash
 avr-gcc -mmcu=atmega328p -DF_CPU=16000000UL -Os -Wall -Wextra -std=c11 sketch.ino -x c -o firmware.elf
 avr-objcopy -O ihex -R .eeprom firmware.elf firmware.hex
 avrdude -c arduino -p m328p -P /dev/ttyUSB0 -b 115200 -U flash:w:firmware.hex:i
 ```
-*(Or open `sketch.ino` directly in Arduino IDE 2.x targeting **Arduino Uno**.)*
 
 ---
 
-## 8-Byte Packet Layout (`9600 baud, 8N1`)
+## 3. 8-Byte Packet Layout (`9600 baud, 8N1`)
 
-All multi-byte fields are **big-endian** (network byte order).
+All multi-byte fields use **big-endian** byte order.
 
-| Byte Offset | Field | Type | Value / Encoding | Description |
+| Offset | Field | Type | Value / Encoding | Description |
 |---:|---|---|---|---|
-| `0` | `START_BYTE` | `uint8_t` | `0xAA` | Frame synchronization header |
+| `0` | `START_BYTE` | `uint8_t` | `0xAA` | Frame start marker |
 | `1` | `DEVICE_ID` | `uint8_t` | `0x01` | Node identifier |
 | `2` | `PRESSURE_MSB` | `uint16_t` | `0..450` | Pressure in kPa (high byte) |
 | `3` | `PRESSURE_LSB` | `uint16_t` | `0..450` | Pressure in kPa (low byte) |
-| `4` | `STATUS_FLAGS` | `uint8_t` | Bitmask | Bit 0 (`0x01`): `LOW_PRESSURE` latched (`<180` / `>190`)<br>Bit 1 (`0x02`): `RAPID_DROP` (`>20 kPa/s`)<br>Bit 2 (`0x04`): `ALARM_PACKET` (`1`=immediate, `0`=30s periodic)<br>Bits 3–7: Reserved (`0`) |
-| `5` | `SEQ_MSB` | `uint16_t` | `0..65535` | Monotonic packet sequence counter (high byte) |
-| `6` | `SEQ_LSB` | `uint16_t` | `0..65535` | Monotonic packet sequence counter (low byte) |
-| `7` | `CRC8` | `uint8_t` | `CRC-8/SMBus` | Polynomial `0x07`, init `0x00`, MSB-first over Bytes `0..6` |
+| `4` | `STATUS_FLAGS` | `uint8_t` | Bitmask | Bit 0 (`0x01`): `LOW_PRESSURE` (`<180` / `>190`)<br>Bit 1 (`0x02`): `RAPID_DROP` (`>20 kPa/s`)<br>Bit 2 (`0x04`): `ALARM_PACKET` (`1`=immediate, `0`=periodic) |
+| `5` | `SEQ_MSB` | `uint16_t` | `0..65535` | Packet sequence number (high byte) |
+| `6` | `SEQ_LSB` | `uint16_t` | `0..65535` | Packet sequence number (low byte) |
+| `7` | `CRC8` | `uint8_t` | `CRC-8/SMBus` | Polynomial `0x07`, init `0x00`, over Bytes `0..6` |
 
-### Example Captured Packets (Verified in Wokwi)
-- **Boot low-pressure alarm at `0 kPa`**:
-  `AA 01 00 00 05 00 00 91`
-  (`pressure = 0 kPa`, `flags = 0x05 = LOW_PRESSURE | ALARM_PACKET`, `seq = 0`, `CRC = 0x91`)
-- **Rapid-drop alarm from `264 kPa` to `220 kPa`**:
-  `AA 01 00 DC 06 00 02 07`
-  (`pressure = 0x00DC = 220 kPa`, `flags = 0x06 = RAPID_DROP | ALARM_PACKET`, `seq = 2`, `CRC = 0x07`)
-- **Combined low + rapid-drop alarm at `172 kPa`**:
-  `AA 01 00 AC 07 00 03 59`
-  (`pressure = 0x00AC = 172 kPa`, `flags = 0x07 = LOW_PRESSURE | RAPID_DROP | ALARM_PACKET`, `seq = 3`, `CRC = 0x59`)
+### Verified Packets Captured from Wokwi
+- `AA 01 00 9E 07 00 00 D5` -> `158 kPa`, `LOW_PRESSURE | RAPID_DROP | ALARM_PACKET`, `seq = 0`, `CRC = 0xD5`
+- `AA 01 00 9E 01 00 01 AF` -> `158 kPa`, `LOW_PRESSURE` (30 s periodic), `seq = 1`, `CRC = 0xAF`
+- `AA 01 00 B9 01 00 02 0A` -> `185 kPa`, `LOW_PRESSURE` (hysteresis hold `<= 190`), `seq = 2`, `CRC = 0x0A`
+- `AA 01 00 E5 06 00 03 0F` -> `229 kPa`, `RAPID_DROP | ALARM_PACKET` (`330 -> 229 kPa`), `seq = 3`, `CRC = 0x0F`
+- `AA 01 00 E5 00 00 04 67` -> `229 kPa`, `NORMAL` (30 s periodic), `seq = 4`, `CRC = 0x67`
 
 ---
 
-## Power Optimization Extension & Average Current Estimate
+## 4. Power Optimization Extension & Average Current Estimate
 
 Reference: **Microchip ATmega328P Datasheet (DS40002061B)**, Section 35.1 (*Typical Characteristics*).
 
-### Optimizations Implemented & Estimated Savings
-
-| Technique | Register / Action | Baseline Draw | Optimized Draw | Estimated Saving |
+| Optimization | Register / Change | Before | After | Estimated Saving |
 |---|---|---|---|---|
-| **Power-Down Sleep** | `SMCR = (1<<SM1)` (`SLEEP_MODE_PWR_DOWN`) | ~9.2 mA Active / ~1.7 mA Idle (@ 5 V, 16 MHz) | ~6.0 µA (WDT running, BOD off) | **~9.19 mA** vs Active |
-| **Disable ADC before sleep** | `ADCSRA = 0` + `PRR \|= (1<<PRADC)` | ~250 µA extra in sleep if `ADEN=1` | 0 µA ADC bias | **~250 µA** |
-| **Disable BOD during sleep** | `sleep_bod_disable()` (`MCUCR` `BODS`/`BODSE`) | ~20–25 µA BOD in sleep | 0 µA BOD in sleep | **~20 µA** |
-| **Disable Analog Comparator & `ADC0` digital buffer** | `ACSR = (1<<ACD)`, `DIDR0 = (1<<ADC0D)` | ~30–70 µA | 0 µA | **~50 µA** |
-| **Peripheral Clock Gating (`PRR`)** | Gate `PRTIM0/1/2`, `PRSPI`, `PRTWI`, `PRUSART0` | ~9.2 mA active | ~7.0 mA active | **~2.2 mA** during wake |
-| **GPIO Pull-ups & LED Off** | `PB5` output LOW, unused pins pull-up, `PD1` HIGH | ~2–3 mA LED + floating leakage | 0 µA | **~2–3 mA** |
+| **Power-Down Sleep** | `SMCR` (`SLEEP_MODE_PWR_DOWN`) | ~9.2 mA active | ~6.0 µA (WDT on, BOD off) | **~9.19 mA** vs active |
+| **Disable ADC before sleep** | `ADCSRA = 0` + `PRR \|= (1<<PRADC)` | ~250 µA in sleep | 0 µA ADC bias | **~250 µA** |
+| **Disable BOD in sleep** | `sleep_bod_disable()` (`BODS`/`BODSE`) | ~20–25 µA in sleep | 0 µA BOD in sleep | **~20 µA** |
+| **Analog Comparator & `ADC0D` off** | `ACSR = (1<<ACD)`, `DIDR0 = (1<<ADC0D)` | ~30–70 µA | 0 µA | **~50 µA** |
+| **Peripheral Clock Gating (`PRR`)** | Gate `PRTWI`, `PRTIM0/1/2`, `PRSPI`, `PRUSART0`, `PRADC` | ~9.2 mA active | ~7.0 mA active | **~2.2 mA** active |
+| **GPIO Pull-ups & Idle State** | Input pull-ups on unused pins; `PD1` HIGH | Floating pin leakage | 0 µA | **~1–3 mA** |
 
-### Average Current Budget (Bare ATmega328P @ 5 V, 16 MHz)
+### Bare-Node Average Current Budget (MCU Core Only, Headless Telemetry Mode)
+1. **Sleep floor** (WDT on, BOD off, @ 5 V): `6.0 µA` (Datasheet Fig. 35-10/35-11: ~4.2 µA @ 3 V, ~6.0 µA @ 5 V).
+2. **1 Hz ADC wake**: `38` ADC clocks @ `125 kHz` + math ≈ `0.35 ms` @ `7.0 mA` -> `7000 × 0.00035 = 2.45 µA`.
+3. **30 s UART TX**: `8.33 ms` @ `7.0 mA` every `30 s` -> `7000 × (8.33 / 30000) = 1.94 µA`.
+- **Total Bare MCU (`5 V, 16 MHz`)**: `6.0 + 2.45 + 1.94 = 10.4 µA`
+- **3.0 V Coin-Cell Target (`3.0 V, 8 MHz` internal RC)**: `4.2 µA` sleep + `~1.1 µA` ADC + `~0.9 µA` UART ≈ **`6.2 µA`** average (>3 years theoretical on `220 mAh` CR2032, limited in practice by battery self-discharge).
 
-1. **Power-Down sleep floor** (WDT on, BOD disabled):
-   `I_sleep ≈ 6.0 µA` (Datasheet Fig. 35-10 / 35-11: ~4.2 µA @ 3 V, ~6 µA @ 5 V).
-2. **1 Hz ADC wake window**:
-   Dummy conversion (`25` ADC clocks) + measurement (`13` ADC clocks) = `38` ADC clocks @ `125 kHz` = `304 µs` + ~46 µs wake/math ≈ `0.35 ms` @ `7.0 mA`:
-   `I_adc_avg = 7000 µA × (0.35 ms / 1000 ms) = 2.45 µA`.
-3. **30-second UART transmission** (`8 bytes × 10 bits / 9600 baud = 8.33 ms` @ `7.0 mA`):
-   `I_uart_avg = 7000 µA × (8.33 ms / 30000 ms) = 1.94 µA`.
-
-$$\text{Total Bare MCU } I_{\text{avg}} \approx 6.0 + 2.45 + 1.94 = \mathbf{10.4\ \mu\text{A}}\quad (\text{at 5 V, 16 MHz})$$
-
-*(On a 3.0 V coin-cell hardware variant at 8 MHz internal RC, active draw drops to ~3.2 mA and WDT sleep floor to ~4.2 µA, yielding `I_avg ≈ 6.2 µA` — >3 years theoretically on a 220 mAh CR2032 before self-discharge.)*
+*(Note: When the 16×2 LCD backlight and continuous alarm buzzer/LED are active for local bench testing, they add ~15–25 mA during display/alarm; on the 3 V battery version, the LCD is optional/MOSFET-switched or omitted in headless mode.)*
 
 ---
 
-## Testing & Verification
+## 5. 3 V Coin-Cell Hardware Schematic & Part Justification
 
-1. **Compilation & Bare-Metal Check**: Compiled cleanly in Wokwi (`int main(void)` entry point; zero Arduino core APIs).
-2. **Boot & Periodic Packet Check**: Verified boot packet (`0xAA 0x01 ...`) and 30-second cadence via Wokwi Serial Monitor byte capture.
-3. **Alarm & Hysteresis Check**:
-   - Stepped `pot1` from `0` (`0 kPa`) -> `600` (`264 kPa`) -> `500` (`220 kPa`) -> verified immediate `RAPID_DROP | ALARM_PACKET` (`flags = 0x06`).
-   - Stepped `500` (`220 kPa`) -> `390` (`172 kPa`) -> verified immediate `LOW_PRESSURE | RAPID_DROP | ALARM_PACKET` (`flags = 0x07`).
-   - Verified every captured 8-byte packet matched independently computed `CRC-8/SMBus (poly 0x07)`.
-
----
-
-## Known Problems & Simulator Limitations
-
-1. **Wokwi does not model microamp sleep current**: Wokwi is a functional/cycle simulator; it does not simulate `BODS`, `PRR` current reduction, or analog comparator power draw.
-2. **Arduino Uno board overhead**: A physical Uno board draws ~35–50 mA continuously through its `ATmega16U2` USB-UART bridge, `AMS1117` LDO regulator, and green `ON` LED. True `~10 µA` operation requires a bare ATmega328P or stripped Pro Mini.
-3. **Potentiometer static draw**: A 10 kΩ potentiometer tied directly between `5V` and `GND` consumes `500 µA` constantly. On battery hardware, power the divider from a GPIO pin enabled only during the `0.35 ms` ADC window.
-4. **WDT 128 kHz RC drift**: The ATmega328P watchdog oscillator is an uncalibrated RC (~±10% across voltage/temperature), so "1 s" and "30 s" timings are nominal unless calibrated against an external `32.768 kHz` watch crystal on `Timer2`.
-5. **Hardware Verification Plan**: Measure real current on a standalone ATmega328P using a Nordic Power Profiler Kit II (PPK2) or oscilloscope across a 10 Ω series shunt on `VCC` to confirm `~0.35 ms` ADC bursts, `8.33 ms` UART bursts, and `~4–6 µA` sleep floor, and decode UART TX with a logic analyzer.
+See [diagrams/coin_cell_schematic.svg](diagrams/coin_cell_schematic.svg) and [docs/ABCRL_Pressure_Monitor_Report.pdf](docs/ABCRL_Pressure_Monitor_Report.pdf):
+1. **ATmega328P at `8 MHz` Internal RC (`3.0 V`)**: The datasheet Safe Operating Area requires `>= 3.78 V` for `16 MHz`. Running at `8 MHz` (or `1 MHz`) internal RC allows safe operation from `3.0 V` down to `2.4 V` with zero external crystal load or startup delay.
+2. **CR2032 + `100 µF` Bulk Cap + `100 nF` Ceramic Caps**: A CR2032 has `~10–30 Ω` internal ESR. A `100 µF` low-ESR bulk capacitor supplies brief ADC/UART/buzzer current pulses without brown-out voltage droop, while `100 nF` caps near `VCC`, `AVCC`, and `AREF` suppress high-frequency noise.
+3. **GPIO-Switched Sensor Divider (`PD5`)**: Instead of connecting the `10 kΩ` potentiometer/bridge permanently across `3.0 V` (`300 µA` continuous waste), powering the top from `PD5` limits divider current to the `< 0.5 ms` ADC sample window (`~0.15 µA` average).
+4. **I2C Pull-ups (`4.7 kΩ` on `SDA`/`SCL`) & Alarm Indicators**: `4.7 kΩ` gives crisp `100 kHz` edges (`~0.64 mA` sink at `3 V`); `PD4` drives a red LED via `470 Ω` (`~2 mA`) and `PD3` drives a passive piezo buzzer.
 
 ---
 
-## AI Usage Disclosure
+## 6. Known Problems, Simulator Limitations & Hardware Verification
 
-AI assistance was used for:
-- Reviewing ATmega328P register sequences (`WDTCSR` timed unlock, `BODS`, `TXC0` completion wait) against datasheet behavior.
-- Structuring `sketch.ino` bare-metal drivers, Wokwi `diagram.json` setup, and running browser-based simulation verification.
-- Drafting documentation and formatting calculations in `README.md` and `WRITTEN_ANSWERS.md`.
+1. **Sleep current not simulated in Wokwi**: Wokwi models logic and timers (`WDT`, `ADC`, `TWI`, `USART0`, `Timer2`) accurately, but does not measure microamp `BODS`/`PRR`/`PWR_DOWN` current draw.
+2. **Uno Board Quiescent Draw**: A physical Arduino Uno wastes `~35–50 mA` in its `ATmega16U2`, LDO, and `ON` LED; true microamp operation requires a bare ATmega328P or modified Pro Mini.
+3. **WDT Oscillator Drift**: The internal `128 kHz` WDT RC oscillator varies by `~±10%` across temperature/voltage; use an external `32.768 kHz` crystal on `Timer2` if exact wall-clock timing is required.
+4. **Hardware Verification Plan**: Measure current on a bare ATmega328P with a **Nordic Power Profiler Kit II (PPK2)** or `10 Ω` shunt + oscilloscope (`0.35 ms` ADC pulse, `8.33 ms` UART burst, `~4–6 µA` sleep floor), and verify `9600 8N1` framing with a logic analyzer.
+
+---
+
+## 7. Repository Contents & AI Usage Disclosure
+
+- `sketch.ino`: Bare-metal ATmega328P firmware (ADC, WDT, Power-Down, TWI LCD, Timer2 Buzzer, LED, UART + CRC-8).
+- `diagram.json`: Wokwi circuit configuration (Uno, Potentiometer, I2C LCD1602, Piezo Buzzer, Red LED + 220 Ω).
+- `receiver.py`: Python UART packet decoder, CRC-8 checker, and missed-packet counter.
+- `WRITTEN_ANSWERS.md`: Simple English answers to all 5 written questions.
+- `screenshots/`: Captured Wokwi simulation screenshots (Normal, Low Alarm, Hysteresis + Buzzer, Cleared).
+- `diagrams/`: Vector circuit wiring diagram, 3 V coin-cell schematic, packet & timing diagrams.
+- `docs/ABCRL_Pressure_Monitor_Report.pdf`: Complete compiled PDF report (also saved in `/sdcard/Documents/`).
+
+**AI Usage Disclosure**: AI tools were used to cross-check ATmega328P register sequences (`WDTCSR` timed unlock, `sleep_bod_disable()`, `TWBR`/`TWCR` TWI sequence, `Timer2` CTC `OC2B` setup, `TXC0` completion wait), automate Wokwi browser testing/screenshot capture, generate vector schematics, and draft/format documentation. All code, register settings, and calculations were verified line-by-line against the ATmega328P datasheet and Wokwi simulation.
