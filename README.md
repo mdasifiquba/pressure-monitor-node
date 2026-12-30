@@ -142,9 +142,56 @@ Numbers from **ATmega328P Datasheet (DS40002061B)**, Section 35.1:
 
 ---
 
-## Written Answers
+## Written Questions & Answers (with Diagrams & Screenshots)
 
-See **[WRITTEN_ANSWERS.md](WRITTEN_ANSWERS.md)** for plain-English answers with a diagram for every question.
+*(Also available separately in [WRITTEN_ANSWERS.md](WRITTEN_ANSWERS.md).)*
+
+### 1. A device draws 8 mA for 5 ms once a second and 5 µA otherwise. How long will it run on a 220 mAh cell, ideally?
+
+- Active time per 1 s cycle: `8000 µA × 0.005 s = 40 µAs`
+- Sleep time per 1 s cycle: `5 µA × 0.995 s = 4.975 µAs`
+- Average current: `I_avg = (40 + 4.975) / 1 s = 44.975 µA = 0.044975 mA`
+- Ideal runtime: `220 mAh / 0.044975 mA = 4,891.6 hours ≈ 203.8 days` (around `6.7 months`).
+
+![Q1 Duty Cycle Diagram](diagrams/q1_duty_cycle.png)
+
+### 2. An interrupt sets a 16-bit value that `main()` reads on an 8-bit MCU. What can go wrong, and how do you fix it?
+
+- **Torn read**: An 8-bit MCU reads a 16-bit number as two separate bytes. If the ISR updates `0x00FF -> 0x0100` in between, `main()` can read a broken value like `0x01FF` or `0x0000`.
+- **Compiler caching**: Without `volatile`, the compiler may keep an old copy in a register.
+- **Fix**: Declare it `volatile uint16_t` and read it inside `ATOMIC_BLOCK(ATOMIC_RESTORESTATE)` from `<util/atomic.h>`.
+
+![Q2 Torn Read vs Atomic Block](diagrams/q2_atomic_read.png)
+
+### 3. A 10 kΩ + 10 kΩ divider sits permanently across a 3.7 V battery to measure its voltage. What is the problem, and what would you change?
+
+- **Problem**: It pulls `3.7 V / 20 kΩ = 185 µA` nonstop, even in deep sleep (`~1.62 Ah/year` wasted, `37×` bigger than a `5 µA` sleep budget).
+- **Fix**: Switch the divider on only during the ADC reading using a P-MOSFET (driven by an N-MOSFET/GPIO) for `0 µA` sleep drain, or use `1 MΩ + 1 MΩ` (`1.85 µA`) with a `100 nF` capacitor at the ADC pin.
+
+![Q3 Permanent Divider vs Switched Divider](diagrams/q3_battery_divider.png)
+
+### 4. Why does I2C need pull-up resistors? What happens if they are too large or too small?
+
+- **Why**: I2C `SDA` and `SCL` are open-drain (chips only pull `LOW`, never push `HIGH`). Pull-ups bring the bus back to `HIGH` when released.
+- **Too large (`100 kΩ`)**: Slow RC rise edges cause bit errors or NACKs.
+- **Too small (`330 Ω`)**: High current (`VCC / R_p`) wastes power and can exceed the `~3 mA` sink limit so lines fail to drop below `0.4 V`.
+
+![Q4 I2C Pull-ups Diagram](diagrams/q4_i2c_pullups.png)
+
+<p align="center">
+  <img src="screenshots/zoom_low_alarm.png" alt="Wokwi I2C LCD1602 and Alarm State" width="280"/>
+</p>
+
+### 5. How long does it take to send your 8-byte packet at 9600 baud, 8N1? Why does this matter before going to sleep?
+
+- **Time**: `8 bytes × 10 bits/byte (1 start + 8 data + 1 stop) = 80 bits`, so `80 / 9600 = 8.33 ms`.
+- **Why it matters**: `UDRE0 = 1` only means the last byte moved into the shift register (~`1.04 ms` still left to shift out). Entering `Power-Down` immediately stops the clock and cuts off the last byte, so code must wait for **`TXC0 == 1`** before sleeping.
+
+![Q5 UART Sleep Timing Diagram](diagrams/q5_uart_sleep_timing.png)
+
+<p align="center">
+  <img src="screenshots/zoom_serial_monitor.png" alt="Wokwi UART Serial Monitor Output" width="320"/>
+</p>
 
 ## AI Use
 
