@@ -5,4 +5,5 @@
 *.zip
 .pio/
 build/
+build_pdf/
 .DS_Store

@@ -4,6 +4,13 @@
  * Constraint: Direct register programming only (avr-libc headers allowed;
  *             no Arduino core functions such as analogRead, delay, Serial).
  *
+ * Peripherals (Direct Registers):
+ *   - Potentiometer on A0 (PC0 / ADC0) -> 0..450 kPa
+ *   - I2C LCD1602 (PCF8574 @ 0x27) on A4 (SDA) / A5 (SCL) via TWI registers
+ *   - Red Indicator LED on D4 (PD4) via DDRD/PORTD
+ *   - Piezo Buzzer on D3 (PD3 / OC2B) via Timer2 CTC hardware toggle (~2 kHz)
+ *   - UART TX on D1 (PD1) at 9600 baud, 8N1 (8-byte binary packet)
+ *
  * 8-Byte Packet Layout (9600 baud, 8N1):
  *   Byte 0 : Start byte      (0xAA)
  *   Byte 1 : Device ID       (0x01)
@@ -23,6 +30,7 @@
 #include <avr/interrupt.h>
 #include <avr/sleep.h>
 #include <avr/wdt.h>
+#include <util/delay.h>
 #include <stdint.h>
 
 #define UART_BAUD               9600UL
@@ -44,8 +52,11 @@
 #define FLAG_RAPID_DROP         (1U << 1)
 #define FLAG_ALARM_PACKET       (1U << 2)
 
-/* Set to 1 to also append a human-readable ASCII summary for text serial monitors */
-#define UART_DEBUG_ASCII        0
+/* I2C PCF8574 LCD1602 (7-bit address 0x27) */
+#define LCD_I2C_ADDR_W          (0x27U << 1)
+#define LCD_RS                  0x01U
+#define LCD_EN                  0x04U
+#define LCD_BL                  0x08U
 
 static volatile uint8_t wdt_wake_flag = 0U;
 
@@ -55,10 +66,6 @@ ISR(WDT_vect) {
     wdt_wake_flag = 1U;
 }
 
-/*
- * Configure GPIO directions/pull-ups and disable unused analog blocks to
- * eliminate floating CMOS input leakage and quiescent peripheral draw.
- */
 static void gpio_and_power_init(void) {
     /* Disable Analog Comparator (saves ~30-70 uA) */
     ACSR = (1 << ACD);
@@ -70,37 +77,28 @@ static void gpio_and_power_init(void) {
     DDRB  = (1 << DDB5);
     PORTB = (uint8_t)~(1 << PB5);
 
-    /* PORTC: PC0 (A0) analog input without pull-up; PC1..PC6 input pull-up */
+    /* PORTC: PC0 (A0) analog input, PC4/PC5 (SDA/SCL) external I2C; others pull-up */
     DDRC  = 0x00U;
-    PORTC = (uint8_t)~(1 << PC0);
+    PORTC = (uint8_t)~((1 << PC0) | (1 << PC4) | (1 << PC5));
 
-    /* PORTD: PD1 (UART TX) output idle HIGH; others input pull-up */
-    DDRD  = (1 << DDD1);
-    PORTD = 0xFFU;
+    /* PORTD: PD1 (UART TX) HIGH, PD3 (OC2B buzzer) LOW, PD4 (alarm LED) LOW */
+    DDRD  = (1 << DDD1) | (1 << DDD3) | (1 << DDD4);
+    PORTD = (uint8_t)~((1 << PORTD3) | (1 << PORTD4));
 
     /* Gate all peripheral clocks in PRR until explicitly needed */
     PRR = (1 << PRTWI) | (1 << PRTIM2) | (1 << PRTIM0) |
           (1 << PRTIM1) | (1 << PRSPI) | (1 << PRUSART0) | (1 << PRADC);
 }
 
-/*
- * Configure Watchdog Timer in Interrupt Mode (WDIE=1, WDE=0) with ~1.0 s
- * timeout (WDP[3:0] = 0b0110 -> 128K WDT oscillator cycles).
- */
 static void wdt_init_1s(void) {
     cli();
     wdt_reset();
     MCUSR &= (uint8_t)~(1 << WDRF);
-    /* Timed sequence required to clear WDE and update prescaler */
     WDTCSR |= (1 << WDCE) | (1 << WDE);
     WDTCSR = (1 << WDIE) | (1 << WDP2) | (1 << WDP1);
     sei();
 }
 
-/*
- * Enter Power-Down sleep with Brown-Out Detector disabled during sleep.
- * Race-free check ensures a pending WDT interrupt cannot cause a missed wake.
- */
 static void enter_power_down(void) {
     set_sleep_mode(SLEEP_MODE_PWR_DOWN);
     cli();
@@ -114,49 +112,205 @@ static void enter_power_down(void) {
     sei();
 }
 
-/*
- * Perform a single 10-bit ADC conversion on channel ADC0 (A0) using AVcc
- * reference and prescaler 128 (125 kHz ADC clock @ 16 MHz).
- * Power-gates ADC before and after conversion to minimize sleep current.
- */
 static uint16_t adc_read_a0(void) {
-    /* Enable ADC peripheral clock */
     PRR &= (uint8_t)~(1 << PRADC);
-
-    /* AVcc reference (REFS0=1), right-adjusted, channel ADC0 (MUX[3:0]=0) */
     ADMUX = (1 << REFS0);
-
-    /* Enable ADC, prescaler = 128 (16 MHz / 128 = 125 kHz, within 50-200 kHz spec) */
     ADCSRA = (1 << ADEN) | (1 << ADPS2) | (1 << ADPS1) | (1 << ADPS0);
 
-    /* Discard first conversion after power-up (25 ADC clocks for S&H settle) */
+    /* Dummy conversion for S&H settle after ADC power-up */
     ADCSRA |= (1 << ADSC);
     while (ADCSRA & (1 << ADSC)) {
     }
 
-    /* Perform actual measurement conversion (13 ADC clocks) */
+    /* Actual conversion */
     ADCSRA |= (1 << ADSC);
     while (ADCSRA & (1 << ADSC)) {
     }
     uint16_t raw = ADC;
 
-    /* Disable ADC analog circuitry before sleeping (saves ~250 uA) */
     ADCSRA = 0x00U;
     PRR |= (1 << PRADC);
-
     return raw;
 }
 
-/*
- * Convert 10-bit ADC count (0..1023) to pressure in kPa (0..450), rounded.
- */
 static uint16_t adc_to_kpa(uint16_t raw) {
     return (uint16_t)(((uint32_t)raw * PRESSURE_MAX_KPA + (ADC_MAX_COUNTS / 2UL)) / ADC_MAX_COUNTS);
 }
 
-/*
- * Compute CRC-8/SMBus (polynomial 0x07, initial value 0x00, MSB-first).
- */
+/* ---------------- Bare-Metal TWI (I2C) + PCF8574 LCD1602 ---------------- */
+
+static void twi_enable(void) {
+    PRR &= (uint8_t)~(1 << PRTWI);
+    TWSR = 0x00U;  /* Prescaler = 1 */
+    TWBR = 72U;    /* 100 kHz SCL @ 16 MHz */
+    TWCR = (1 << TWEN);
+}
+
+static void twi_disable(void) {
+    TWCR = 0x00U;
+    PRR |= (1 << PRTWI);
+}
+
+static uint8_t twi_wait_int(void) {
+    uint16_t timeout = 10000U;
+    while (!(TWCR & (1 << TWINT))) {
+        if (--timeout == 0U) {
+            return 0U;
+        }
+    }
+    return 1U;
+}
+
+static uint8_t twi_start(uint8_t addr_rw) {
+    TWCR = (1 << TWINT) | (1 << TWSTA) | (1 << TWEN);
+    if (!twi_wait_int()) return 0U;
+    TWDR = addr_rw;
+    TWCR = (1 << TWINT) | (1 << TWEN);
+    return twi_wait_int();
+}
+
+static uint8_t twi_write_byte(uint8_t data) {
+    TWDR = data;
+    TWCR = (1 << TWINT) | (1 << TWEN);
+    return twi_wait_int();
+}
+
+static void twi_stop(void) {
+    TWCR = (1 << TWINT) | (1 << TWSTO) | (1 << TWEN);
+    _delay_us(20);
+}
+
+static void lcd_write_nibble(uint8_t nibble_hi, uint8_t rs) {
+    uint8_t base = (uint8_t)(nibble_hi & 0xF0U) | rs | LCD_BL;
+    if (twi_start(LCD_I2C_ADDR_W)) {
+        twi_write_byte(base | LCD_EN);
+        _delay_us(1);
+        twi_write_byte(base);
+        twi_stop();
+    }
+    _delay_us(50);
+}
+
+static void lcd_send(uint8_t val, uint8_t rs) {
+    lcd_write_nibble(val & 0xF0U, rs);
+    lcd_write_nibble((uint8_t)(val << 4), rs);
+}
+
+static void lcd_cmd(uint8_t cmd) {
+    lcd_send(cmd, 0U);
+}
+
+static void lcd_data(uint8_t ch) {
+    lcd_send(ch, LCD_RS);
+}
+
+static void lcd_init(void) {
+    twi_enable();
+    _delay_ms(50);
+
+    lcd_write_nibble(0x30U, 0U);
+    _delay_ms(5);
+    lcd_write_nibble(0x30U, 0U);
+    _delay_us(150);
+    lcd_write_nibble(0x30U, 0U);
+    lcd_write_nibble(0x20U, 0U); /* 4-bit mode */
+
+    lcd_cmd(0x28U); /* 2 lines, 5x8 font */
+    lcd_cmd(0x0CU); /* Display ON, cursor OFF */
+    lcd_cmd(0x06U); /* Increment cursor */
+    lcd_cmd(0x01U); /* Clear display */
+    _delay_ms(2);
+    twi_disable();
+}
+
+static void lcd_write_line(uint8_t row, const char *str16) {
+    lcd_cmd((row == 0U) ? 0x80U : 0xC0U);
+    for (uint8_t i = 0U; i < 16U; i++) {
+        char c = str16[i];
+        lcd_data((uint8_t)(c ? c : ' '));
+    }
+}
+
+static void fmt_u16_3(char *dst, uint16_t val) {
+    dst[0] = (char)('0' + ((val / 100U) % 10U));
+    dst[1] = (char)('0' + ((val / 10U) % 10U));
+    dst[2] = (char)('0' + (val % 10U));
+}
+
+static void fmt_u16_4(char *dst, uint16_t val) {
+    dst[0] = (char)('0' + ((val / 1000U) % 10U));
+    dst[1] = (char)('0' + ((val / 100U) % 10U));
+    dst[2] = (char)('0' + ((val / 10U) % 10U));
+    dst[3] = (char)('0' + (val % 10U));
+}
+
+static void lcd_update_status(uint16_t pressure_kpa, uint8_t low_alarm,
+                              uint8_t rapid_drop, uint8_t sec_elapsed,
+                              uint16_t seq_counter) {
+    char line1[17] = "P:000 kPa NORMAL";
+    char line2[17] = "TX:30s  SEQ:0000";
+
+    fmt_u16_3(&line1[2], pressure_kpa);
+    if (low_alarm) {
+        const char *tag = "!ALARM";
+        for (uint8_t i = 0U; i < 6U; i++) line1[10U + i] = tag[i];
+    } else if (rapid_drop) {
+        const char *tag = "!DROP!";
+        for (uint8_t i = 0U; i < 6U; i++) line1[10U + i] = tag[i];
+    }
+
+    if (low_alarm) {
+        const char *msg = (pressure_kpa < LOW_PRESSURE_SET_KPA) ? "LOW<180 " : "HLD<=190";
+        for (uint8_t i = 0U; i < 8U; i++) line2[i] = msg[i];
+    } else if (rapid_drop) {
+        const char *msg = "DROP>20 ";
+        for (uint8_t i = 0U; i < 8U; i++) line2[i] = msg[i];
+    } else {
+        uint8_t rem = (uint8_t)(REPORT_INTERVAL_SEC - sec_elapsed);
+        line2[3] = (char)('0' + ((rem / 10U) % 10U));
+        line2[4] = (char)('0' + (rem % 10U));
+    }
+    fmt_u16_4(&line2[12], seq_counter);
+
+    twi_enable();
+    lcd_write_line(0U, line1);
+    lcd_write_line(1U, line2);
+    twi_disable();
+}
+
+/* ---------------- Indicator LED (PD4) & Timer2 Buzzer (PD3 / OC2B) ---------------- */
+
+static void alarm_led_set(uint8_t on) {
+    if (on) {
+        PORTD |= (1 << PORTD4);
+        PORTB |= (1 << PORTB5);
+    } else {
+        PORTD &= (uint8_t)~(1 << PORTD4);
+        PORTB &= (uint8_t)~(1 << PORTB5);
+    }
+}
+
+static void buzzer_beep_2khz(uint16_t duration_ms) {
+    PRR &= (uint8_t)~(1 << PRTIM2);
+    TCNT2 = 0U;
+    OCR2A = 62U;
+    OCR2B = 62U;
+    /* Timer2 CTC mode (WGM21=1), toggle OC2B (PD3) on compare match */
+    TCCR2A = (1 << COM2B0) | (1 << WGM21);
+    TCCR2B = (1 << CS22); /* Prescaler 64 -> ~1984 Hz tone */
+
+    for (uint16_t i = 0U; i < duration_ms; i++) {
+        _delay_ms(1);
+    }
+
+    TCCR2A = 0x00U;
+    TCCR2B = 0x00U;
+    PORTD &= (uint8_t)~(1 << PORTD3);
+    PRR |= (1 << PRTIM2);
+}
+
+/* ---------------- CRC-8/SMBus & Bare-Metal UART ---------------- */
+
 static uint8_t crc8_compute(const uint8_t *data, uint8_t len) {
     uint8_t crc = 0x00U;
     for (uint8_t i = 0U; i < len; i++) {
@@ -172,32 +326,27 @@ static uint8_t crc8_compute(const uint8_t *data, uint8_t len) {
     return crc;
 }
 
-/*
- * Enable USART0, transmit a raw byte buffer at 9600 8N1, wait for TXC0
- * (full shift-register + stop-bit completion), then power-gate USART0.
- */
 static void uart_send_bytes(const uint8_t *buf, uint8_t len) {
     PRR &= (uint8_t)~(1 << PRUSART0);
 
     UBRR0H = (uint8_t)(UBRR_VAL >> 8);
     UBRR0L = (uint8_t)(UBRR_VAL & 0xFFU);
-    UCSR0A = 0x00U;                                   /* 1x baud rate (U2X0 = 0) */
-    UCSR0C = (1 << UCSZ01) | (1 << UCSZ00);           /* 8 data bits, no parity, 1 stop bit */
-    UCSR0B = (1 << TXEN0);                            /* Enable transmitter only */
+    UCSR0A = 0x00U;
+    UCSR0C = (1 << UCSZ01) | (1 << UCSZ00);
+    UCSR0B = (1 << TXEN0);
 
     for (uint8_t i = 0U; i < len; i++) {
         while (!(UCSR0A & (1 << UDRE0))) {
         }
-        UCSR0A |= (1 << TXC0);                        /* Clear TXC0 by writing 1 */
+        UCSR0A |= (1 << TXC0);
         UDR0 = buf[i];
     }
 
-    /* Critical: wait until last stop bit leaves TX pin before Power-Down sleep */
     while (!(UCSR0A & (1 << TXC0))) {
     }
 
-    UCSR0B = 0x00U;                                   /* Disable TX (PD1 stays HIGH) */
-    PRR |= (1 << PRUSART0);                           /* Power-gate USART0 */
+    UCSR0B = 0x00U;
+    PRR |= (1 << PRUSART0);
 }
 
 static void build_and_send_packet(uint16_t pressure_kpa, uint8_t flags, uint16_t seq) {
@@ -219,6 +368,7 @@ int main(void) {
     wdt_disable();
 
     gpio_and_power_init();
+    lcd_init();
     wdt_init_1s();
 
     uint16_t prev_pressure_kpa = 0U;
@@ -236,7 +386,6 @@ int main(void) {
             uint16_t raw          = adc_read_a0();
             uint16_t pressure_kpa = adc_to_kpa(raw);
 
-            /* Rapid-drop check: > 20 kPa fall between two consecutive 1 s samples */
             uint8_t rapid_drop = 0U;
             if (has_prev_sample) {
                 if ((prev_pressure_kpa > pressure_kpa) &&
@@ -248,7 +397,7 @@ int main(void) {
             prev_pressure_kpa = pressure_kpa;
             has_prev_sample   = 1U;
 
-            /* Low-pressure alarm with hysteresis: set < 180 kPa, clear > 190 kPa */
+            /* Hysteresis: set < 180 kPa, clear only > 190 kPa */
             uint8_t prev_low_alarm = low_alarm;
             if (pressure_kpa < LOW_PRESSURE_SET_KPA) {
                 low_alarm = 1U;
@@ -267,18 +416,21 @@ int main(void) {
 
             if (send_alarm_now || send_periodic) {
                 uint8_t flags = 0U;
-                if (low_alarm) {
-                    flags |= FLAG_LOW_PRESSURE;
-                }
-                if (rapid_drop) {
-                    flags |= FLAG_RAPID_DROP;
-                }
-                if (send_alarm_now) {
-                    flags |= FLAG_ALARM_PACKET;
-                }
+                if (low_alarm)      flags |= FLAG_LOW_PRESSURE;
+                if (rapid_drop)     flags |= FLAG_RAPID_DROP;
+                if (send_alarm_now) flags |= FLAG_ALARM_PACKET;
 
                 build_and_send_packet(pressure_kpa, flags, seq_counter);
                 seq_counter++;
+            }
+
+            uint8_t alarm_active = (low_alarm || rapid_drop) ? 1U : 0U;
+            alarm_led_set(alarm_active);
+            lcd_update_status(pressure_kpa, low_alarm, rapid_drop,
+                              seconds_elapsed, seq_counter);
+
+            if (alarm_active) {
+                buzzer_beep_2khz(350U);
             }
         }
 
