@@ -65,14 +65,14 @@ def text_lines(x: int, y: int, lines: list[str], size: float = 10.2, dy: float =
 
 def page1() -> str:
     s = svg_header(1, 6, "1. Project Overview, Core Requirements & System Wiring")
-    s += card(28, 74, 738, 125, "Executive Summary (Simple Overview)", "#0284c7", "#f0f9ff")
+    s += card(28, 74, 738, 125, "Project Overview", "#0284c7", "#f0f9ff")
     s += text_lines(42, 120, [
-        "This project builds a battery-powered pressure monitor node on an ATmega328P (Arduino Uno) using direct",
-        "hardware registers only — with zero Arduino core functions (no analogRead, delay, Serial, Wire, or tone).",
-        "A potentiometer on A0 simulates a 0–450 kPa pressure sensor. Every 1 second, the Watchdog Timer wakes the",
-        "chip from Power-Down sleep to read pressure, update a 16x2 I2C LCD, drive a red alarm LED + 2 kHz piezo",
-        "buzzer when pressure is low (<180 kPa, cleared >190 kPa) or drops >20 kPa/s, and send an 8-byte UART packet.",
-    ], size=10.3, dy=15.5)
+        "This project is a battery-powered pressure monitor node on an ATmega328P (Arduino Uno). Everything is written",
+        "with direct register access (only avr-libc headers, no analogRead, delay, Serial, Wire, or tone).",
+        "A potentiometer on A0 simulates a 0-450 kPa pressure sensor. Every second, the watchdog timer wakes the chip",
+        "from Power-Down sleep to read pressure, update a 16x2 I2C LCD, turn on a red LED and 2 kHz piezo buzzer",
+        "if pressure drops below 180 kPa (cleared above 190 kPa) or falls >20 kPa/s, and send an 8-byte UART packet.",
+    ], size=10.2, dy=15.5)
 
     # Core Requirements Table
     s += card(28, 212, 738, 232, "Core & Extended Requirements Checklist (Verified in Wokwi)", "#0f766e", "#f8fafc")
@@ -133,8 +133,8 @@ def page2() -> str:
         s += f'  <rect x="{sx}" y="486" width="230" height="416" rx="6" fill="#ffffff" stroke="{col}" stroke-width="1.8"/>\n'
         s += f'  <text x="{sx + 115}" y="504" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="{col}" text-anchor="middle">{html.escape(title)}</text>\n'
         s += f'  <text x="{sx + 115}" y="518" font-family="DejaVu Sans, Arial, sans-serif" font-size="8.8" fill="#475569" text-anchor="middle">{html.escape(sub)}</text>\n'
-        # Crop tightly around LCD, Potentiometer, Uno, Buzzer, and Red Alarm LED
-        s += f'  <svg x="{sx + 6}" y="525" width="218" height="370" viewBox="495 505 312 515" preserveAspectRatio="xMidYMid meet">\n'
+        # Crop cleanly around Potentiometer, LCD, Uno, Buzzer, and Red Alarm LED
+        s += f'  <svg x="{sx + 6}" y="525" width="218" height="370" viewBox="440 525 366 495" preserveAspectRatio="xMidYMid meet">\n'
         s += f'    <image href="{data_uri(path)}" x="0" y="0" width="812" height="1500"/>\n'
         s += '  </svg>\n'
 
@@ -248,14 +248,14 @@ def page4() -> str:
         "5. Optional Display Strategy: In headless field deployment, omit/MOSFET-gate the display to hold ~6.2 µA avg.",
     ], size=9.8, dy=19.2)
 
-    s += card(28, 894, 738, 182, "AI Usage Disclosure & Ownership", "#475569", "#f8fafc")
+    s += card(28, 894, 738, 182, "AI Use", "#475569", "#f8fafc")
     s += text_lines(42, 938, [
-        "In accordance with test rules, AI tools were used to:",
-        "  • Cross-check ATmega328P register sequences (WDTCSR timed unlock, sleep_bod_disable, TWI/TWBR, Timer2 CTC,",
-        "    and TXC0 completion polling) against the Microchip ATmega328P datasheet.",
-        "  • Automate Wokwi browser simulation testing, capture live screenshots/UART bytes, and render schematics/PDF.",
-        "  • Draft and format clear simple-English explanations for README.md and Written Questions.",
-        "Every single line of C code, register bitmask, packet byte, and calculation was tested and verified in Wokwi.",
+        "AI tools were used to:",
+        "  • Double-check ATmega328P register sequences (WDTCSR timed unlock, sleep_bod_disable, TWI, Timer2 CTC,",
+        "    and waiting on TXC0) against the ATmega328P datasheet.",
+        "  • Help run Wokwi browser checks, grab screenshots, and draw the SVG circuit diagrams.",
+        "  • Clean up the README and written answer formatting.",
+        "All C code, register bits, packet bytes, and math were tested and verified in Wokwi.",
     ], size=9.8, dy=19.5)
     s += "</svg>"
     return s
