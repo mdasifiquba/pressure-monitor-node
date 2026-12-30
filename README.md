@@ -4,15 +4,15 @@ This is a bare-metal pressure monitor built for the **ABCRL internship technical
 
 > **Full compiled report PDF (with screenshots, diagrams, and written answers):** [docs/ABCRL_Pressure_Monitor_Report.pdf](docs/ABCRL_Pressure_Monitor_Report.pdf)  
 > **Written questions with diagrams & screenshots:** [WRITTEN_ANSWERS.md](WRITTEN_ANSWERS.md)  
-> **30-second testing video:** [demo/wokwi_testing_demo.mp4](demo/wokwi_testing_demo.mp4)
+> **45-second live Wokwi simulation video:** [demo/wokwi_testing_demo.mp4](demo/wokwi_testing_demo.mp4)
 
 ---
 
-## Testing Demo Video (30 Seconds)
+## Live Wokwi Simulation Recording (45 Seconds)
 
 https://github.com/mdasifiquba/pressure-monitor-node/raw/main/demo/wokwi_testing_demo.mp4
 
-*(Shows Wokwi setup, Normal `250 kPa`, Low Alarm `158 kPa` with Red LED + 2 kHz buzzer sound, Hysteresis hold `185 kPa`, Rapid Drop `330 -> 229 kPa`, `receiver.py` output, and 3 V coin-cell schematic.)*
+*(Real Wokwi browser simulation capture showing live timer, potentiometer changes, I2C LCD updates, Red LED + 2 kHz buzzer sound during `< 180 kPa` alarm, hysteresis hold at `185 kPa`, alarm clear at `330 kPa`, `!DROP!` at `229 kPa`, and Serial Monitor UART output.)*
 
 ---
 
