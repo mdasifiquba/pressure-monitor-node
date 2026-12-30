@@ -6,4 +6,5 @@
 .pio/
 build/
 build_pdf/
+build_video/
 .DS_Store
